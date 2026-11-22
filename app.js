@@ -2,9 +2,9 @@
    Données dans Supabase (projet mes-chats), partagées par foyer. */
 (() => {
 'use strict';
-const SB_URL = 'https://bqnfsvvaajgrurfozfkv.supabase.co';
-const SB_KEY = 'sb_publishable_oepIKCobZddYfW4d2kKMvg_ZFFCX0bo';
-const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'chats-auth' } });
+const SB_URL = 'https://istppmzkpkwgxpyafcfw.supabase.co';
+const SB_KEY = 'sb_publishable_ZPXa_NiEzsUTt-D1iMQC9g_lRQoBRtk';
+const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'chats-auth-perso' } });
 const BUCKET = 'chats';
 
 /* ---------- utilitaires ---------- */
