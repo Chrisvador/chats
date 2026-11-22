@@ -128,8 +128,8 @@ const stockAlerte = p => { const j = joursRestants(p); return j !== null && j <=
 function saveCache() { lss(CACHE, { uid: me && me.id, foyer, membres, C, W, PH, TR, PR, PD, MV }); }
 async function load() {
   const q = (t, o, asc = true) => sb.from(t).select('*').order(o, { ascending: asc });
-  const r = await Promise.all([q('chats', 'nom'), q('pesees', 'date'), q('chat_photos', 'date', false), q('traitements', 'prochaine_date'),
-    sb.from('prises').select('*').order('date', { ascending: false }).limit(300), q('produits', 'nom'), q('mouvements', 'date', false),
+  const r = await Promise.all([q('chats', 'nom'), q('chat_pesees', 'date'), q('chat_photos', 'date', false), q('chat_traitements', 'prochaine_date'),
+    sb.from('chat_prises').select('*').order('date', { ascending: false }).limit(300), q('chat_produits', 'nom'), q('chat_mouvements', 'date', false),
     sb.from('foyer_membres').select('*')]);
   const err = r.find(x => x.error);
   if (err) { console.warn(err.error); if (!C.length) toast('Chargement impossible : ' + err.error.message); return; }
@@ -619,7 +619,7 @@ function chatForm(c) {
       else r = await sb.from('chats').update(row).eq('id', c.id).select().single();
       if (r.error) throw r.error;
       const saved = r.data; C = C.filter(x => x.id !== saved.id).concat(saved).sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
-      if (pw > 0) { const w = await sb.from('pesees').insert({ foyer_id: foyer.id, chat_id: saved.id, date: today(), poids_kg: pw }).select().single(); if (!w.error) W.push(w.data); }
+      if (pw > 0) { const w = await sb.from('chat_pesees').insert({ foyer_id: foyer.id, chat_id: saved.id, date: today(), poids_kg: pw }).select().single(); if (!w.error) W.push(w.data); }
       saveCache(); render(); openChat(saved.id); toast(n ? `${saved.nom} ajouté` : 'Fiche enregistrée');
     } catch (err) { $('c_err').textContent = err.message; }
   };
@@ -641,14 +641,14 @@ function peseeForm(chatId) {
     <p class="err" id="w_err"></p><div class="foot"><button class="btn pri" type="submit">Enregistrer</button></div></form>`, { back: backToChat(chatId) });
   $('fw').onsubmit = async e => {
     e.preventDefault();
-    const r = await sb.from('pesees').insert({ foyer_id: foyer.id, chat_id: chatId, date: $('w_d').value, poids_kg: parseFloat($('w_p').value.replace(',', '.')) }).select().single();
+    const r = await sb.from('chat_pesees').insert({ foyer_id: foyer.id, chat_id: chatId, date: $('w_d').value, poids_kg: parseFloat($('w_p').value.replace(',', '.')) }).select().single();
     if (r.error) { $('w_err').textContent = r.error.message; return; }
     W.push(r.data); saveCache(); render(); openChat(chatId);
   };
 }
 async function delPesee(id) {
   const w = W.find(x => x.id === id); if (!w || !confirm(`Supprimer la pesée du ${fmtDate(w.date)} ?`)) return;
-  const { error } = await sb.from('pesees').delete().eq('id', id); if (error) return fail(error);
+  const { error } = await sb.from('chat_pesees').delete().eq('id', id); if (error) return fail(error);
   W = W.filter(x => x.id !== id); saveCache(); render(); renderChat(true);
 }
 
@@ -688,7 +688,7 @@ function trForm(t, chatId, back) {
     const fv = $('t_freq').value, freq = fv === 'x' ? parseInt($('t_j').value, 10) || null : fv === 'm' ? null : parseInt(fv, 10) || null;
     const row = { chat_id: $('t_chat').value || null, jour_mois: fv === 'm' ? +$('t_m').value : null, produit_id: $('t_prod').value || null, type: $('t_type').value, nom: val('t_nom'), dose: val('t_dose'), frequence_jours: freq, prochaine_date: val('t_next'), notes: val('t_notes'), derniere_notif: null };
     if (!n) row.actif = $('t_act').checked;
-    const r = n ? await sb.from('traitements').insert({ ...row, foyer_id: foyer.id }).select().single() : await sb.from('traitements').update(row).eq('id', t.id).select().single();
+    const r = n ? await sb.from('chat_traitements').insert({ ...row, foyer_id: foyer.id }).select().single() : await sb.from('chat_traitements').update(row).eq('id', t.id).select().single();
     if (r.error) { $('t_err').textContent = r.error.message; return; }
     TR = TR.filter(x => x.id !== r.data.id).concat(r.data); saveCache(); render();
     if (back) back(); else closeSheet();
@@ -706,7 +706,7 @@ function ajoutSoin(chatId, back) {
 const editTache = (t, chatId, back) => isRdv(t) ? rdvForm(t, chatId, back) : trForm(t, chatId, back);
 async function delTr(t, back) {
   if (!confirm(`Supprimer « ${t.nom} » et son historique ?`)) return;
-  const { error } = await sb.from('traitements').delete().eq('id', t.id); if (error) return fail(error);
+  const { error } = await sb.from('chat_traitements').delete().eq('id', t.id); if (error) return fail(error);
   TR = TR.filter(x => x.id !== t.id); PR = PR.filter(x => x.traitement_id !== t.id); saveCache(); render(); if (back) back(); else closeSheet();
 }
 function rdvForm(t, chatId, back) {
@@ -735,7 +735,7 @@ function rdvForm(t, chatId, back) {
     const rc = C.find(x => x.id === $('r_chat').value);
     const row = { chat_id: $('r_chat').value, type: 'rdv', motif, nom: val('r_nom') || (motif === 'sterilisation' ? ster(rc && rc.sexe).acte : MOTIFS[motif]), prochaine_date: $('r_d').value, heure: $('r_h').value || null,
       lieu: val('r_lieu'), notes: val('r_notes'), frequence_jours: null, jour_mois: null, produit_id: null, derniere_notif: null };
-    const r = n ? await sb.from('traitements').insert({ ...row, foyer_id: foyer.id }).select().single() : await sb.from('traitements').update(row).eq('id', t.id).select().single();
+    const r = n ? await sb.from('chat_traitements').insert({ ...row, foyer_id: foyer.id }).select().single() : await sb.from('chat_traitements').update(row).eq('id', t.id).select().single();
     if (r.error) { $('r_err').textContent = r.error.message; return; }
     TR = TR.filter(x => x.id !== r.data.id).concat(r.data); saveCache(); render();
     if (back) back(); else closeSheet();
@@ -765,11 +765,11 @@ function faitForm(t, back) {
     const d = $('p_d').value;
     const eur = rdv && parseFloat(String($('p_eur').value).replace(',', '.'));
     const note = [val('p_n'), eur > 0 ? `${fmtNum(eur, 2)} €` : null].filter(Boolean).join(' · ') || null;
-    const r = await sb.from('prises').insert({ foyer_id: foyer.id, traitement_id: t.id, chat_id: t.chat_id, date: d, fait_par: me.id, notes: note }).select().single();
+    const r = await sb.from('chat_prises').insert({ foyer_id: foyer.id, traitement_id: t.id, chat_id: t.chat_id, date: d, fait_par: me.id, notes: note }).select().single();
     if (r.error) { $('p_err').textContent = r.error.message; return; }
     if (rdv && chat) {
       const pw = parseFloat(String($('p_w').value).replace(',', '.'));
-      if (pw > 0) { const w = await sb.from('pesees').insert({ foyer_id: foyer.id, chat_id: chat.id, date: d, poids_kg: pw }).select().single(); if (!w.error) W.push(w.data); }
+      if (pw > 0) { const w = await sb.from('chat_pesees').insert({ foyer_id: foyer.id, chat_id: chat.id, date: d, poids_kg: pw }).select().single(); if (!w.error) W.push(w.data); }
       const maj = {};
       if ($('p_puce') && $('p_puce').value.trim()) maj.puce = $('p_puce').value.trim();
       if ($('p_ster') && $('p_ster').checked) { maj.sterilise = true; maj.date_sterilisation = d; }
@@ -777,11 +777,11 @@ function faitForm(t, back) {
     }
     const nx = rdv ? null : nextDate(t, d);
     const upd = nx ? { prochaine_date: nx, derniere_notif: null } : { actif: false, prochaine_date: null, derniere_notif: null };
-    const u = await sb.from('traitements').update(upd).eq('id', t.id).select().single();
+    const u = await sb.from('chat_traitements').update(upd).eq('id', t.id).select().single();
     if (u.error) { $('p_err').textContent = u.error.message; return; }
     PR.unshift(r.data); TR = TR.map(x => x.id === t.id ? u.data : x);
     if (prod && !(Number(prod.conso_jour) > 0)) {
-      const s = await sb.from('produits').update({ stock_ref: +Math.max(0, stockEst(prod) - 1).toFixed(2), date_ref: today(), derniere_notif: null }).eq('id', prod.id).select().single();
+      const s = await sb.from('chat_produits').update({ stock_ref: +Math.max(0, stockEst(prod) - 1).toFixed(2), date_ref: today(), derniere_notif: null }).eq('id', prod.id).select().single();
       if (!s.error) PD = PD.map(x => x.id === prod.id ? s.data : x);
     }
     saveCache(); render();
@@ -791,7 +791,7 @@ function faitForm(t, back) {
 }
 async function delPrise(id) {
   const p = PR.find(x => x.id === id); if (!p || !confirm(`Supprimer ce soin du ${fmtDate(p.date)} de l'historique ?\n(La prochaine date du traitement n'est pas modifiée.)`)) return;
-  const { error } = await sb.from('prises').delete().eq('id', id); if (error) return fail(error);
+  const { error } = await sb.from('chat_prises').delete().eq('id', id); if (error) return fail(error);
   PR = PR.filter(x => x.id !== id); saveCache(); render();
 }
 
@@ -804,7 +804,7 @@ async function setPhotoProduit(p, file, silent) {
     if (!silent) toast('Envoi de la photo…', 10000);
     const path = `${foyer.id}/produits/${p.id}-${uuid().slice(0, 8)}.jpg`, st = sb.storage.from(BUCKET);
     const up = await st.upload(path, await toJpeg(file, 480, .8), { contentType: 'image/jpeg', upsert: true }); if (up.error) throw up.error;
-    const r = await sb.from('produits').update({ photo: path }).eq('id', p.id).select().single();
+    const r = await sb.from('chat_produits').update({ photo: path }).eq('id', p.id).select().single();
     if (r.error) { await st.remove([path]); throw r.error; }
     if (p.photo) st.remove([p.photo]);
     await signAll([path]);
@@ -813,7 +813,7 @@ async function setPhotoProduit(p, file, silent) {
   } catch (e) { fail(e); }
 }
 async function delPhotoProduit(p) {
-  const r = await sb.from('produits').update({ photo: null }).eq('id', p.id).select().single(); if (r.error) return fail(r.error);
+  const r = await sb.from('chat_produits').update({ photo: null }).eq('id', p.id).select().single(); if (r.error) return fail(r.error);
   if (p.photo) await sb.storage.from(BUCKET).remove([p.photo]);
   PD = PD.map(x => x.id === p.id ? r.data : x); saveCache(); render();
 }
@@ -850,7 +850,7 @@ function produitForm(p) {
     $('d_cjH').textContent = "Laissez vide : liez plutôt ce produit à la tâche d'entretien (Soins → la tâche → « Consomme du stock »).";
     if (n) $('d_seuil').value = 40; };
   if (!n) $('d_del').onclick = async () => { if (!confirm(`Supprimer « ${p.nom} » et ses achats ?`)) return;
-    const { error } = await sb.from('produits').delete().eq('id', p.id); if (error) return fail(error);
+    const { error } = await sb.from('chat_produits').delete().eq('id', p.id); if (error) return fail(error);
     if (p.photo) sb.storage.from(BUCKET).remove([p.photo]);
     PD = PD.filter(x => x.id !== p.id); MV = MV.filter(x => x.produit_id !== p.id); saveCache(); closeSheet(); render(); };
   $('fd').onsubmit = async e => {
@@ -859,7 +859,7 @@ function produitForm(p) {
     const row = { nom: val('d_nom'), categorie: $('d_cat').value, unite: u, stock_ref: num('d_st'), date_ref: today(),
       conso_jour: u === 'kg' ? num('d_cj') / 1000 : num('d_cj'), seuil_jours: parseInt($('d_seuil').value, 10) || 7, fournisseur: val('d_four'), notes: val('d_notes'), derniere_notif: null };
     if (!n) row.actif = $('d_act').checked;
-    const r = n ? await sb.from('produits').insert({ ...row, foyer_id: foyer.id }).select().single() : await sb.from('produits').update(row).eq('id', p.id).select().single();
+    const r = n ? await sb.from('chat_produits').insert({ ...row, foyer_id: foyer.id }).select().single() : await sb.from('chat_produits').update(row).eq('id', p.id).select().single();
     if (r.error) { $('d_err').textContent = r.error.message; return; }
     PD = PD.filter(x => x.id !== r.data.id).concat(r.data); saveCache(); closeSheet(); render();
     if (photoFile) await setPhotoProduit(r.data, photoFile, true);
@@ -876,9 +876,9 @@ function achatForm(p) {
   $('fa').onsubmit = async e => {
     e.preventDefault();
     const q = parseFloat($('a_q').value.replace(',', '.')), px = parseFloat(String($('a_px').value).replace(',', '.')) || null;
-    const m = await sb.from('mouvements').insert({ foyer_id: foyer.id, produit_id: p.id, type: 'achat', quantite: q, prix_eur: px, date: $('a_d').value || today() }).select().single();
+    const m = await sb.from('chat_mouvements').insert({ foyer_id: foyer.id, produit_id: p.id, type: 'achat', quantite: q, prix_eur: px, date: $('a_d').value || today() }).select().single();
     if (m.error) { $('a_err').textContent = m.error.message; return; }
-    const r = await sb.from('produits').update({ stock_ref: +(stockEst(p) + q).toFixed(2), date_ref: today(), derniere_notif: null }).eq('id', p.id).select().single();
+    const r = await sb.from('chat_produits').update({ stock_ref: +(stockEst(p) + q).toFixed(2), date_ref: today(), derniere_notif: null }).eq('id', p.id).select().single();
     if (r.error) { $('a_err').textContent = r.error.message; return; }
     MV.unshift(m.data); PD = PD.map(x => x.id === p.id ? r.data : x); saveCache(); closeSheet(); render(); toast('Stock mis à jour');
   };
@@ -901,9 +901,9 @@ function invForm(p) {
     e.preventDefault();
     const q = parseFloat($('i_q').value.replace(',', '.'));
     const upd = { stock_ref: q, date_ref: today(), derniere_notif: null }; if (reel !== null && $('i_rec').checked) upd.conso_jour = +reel.toFixed(3);
-    const r = await sb.from('produits').update(upd).eq('id', p.id).select().single();
+    const r = await sb.from('chat_produits').update(upd).eq('id', p.id).select().single();
     if (r.error) { $('i_err').textContent = r.error.message; return; }
-    await sb.from('mouvements').insert({ foyer_id: foyer.id, produit_id: p.id, type: 'inventaire', quantite: q });
+    await sb.from('chat_mouvements').insert({ foyer_id: foyer.id, produit_id: p.id, type: 'inventaire', quantite: q });
     PD = PD.map(x => x.id === p.id ? r.data : x); saveCache(); closeSheet(); render(); toast('Inventaire enregistré');
   };
 }
@@ -967,7 +967,7 @@ async function currentSub() { if (!pushOk()) return null; try { const reg = awai
 async function saveSub(sub) {
   const j = sub.toJSON();
   const dev = isIOS ? (/iPad/.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && !/iPhone/.test(navigator.userAgent) ? 'iPad' : 'iPhone') : /Android/.test(navigator.userAgent) ? 'Android' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'Ordinateur';
-  const { error } = await sb.from('push_abonnements').upsert({ endpoint: j.endpoint, user_id: me.id, p256dh: j.keys.p256dh, auth: j.keys.auth, appareil: dev });
+  const { error } = await sb.from('chat_push_abonnements').upsert({ endpoint: j.endpoint, user_id: me.id, p256dh: j.keys.p256dh, auth: j.keys.auth, appareil: dev });
   if (error) throw error;
 }
 async function enablePush() {
@@ -982,7 +982,7 @@ async function enablePush() {
 }
 async function disablePush() {
   const sub = await currentSub(); if (!sub) return;
-  await sb.from('push_abonnements').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe();
+  await sb.from('chat_push_abonnements').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe();
 }
 
 /* ---------- réglages ---------- */

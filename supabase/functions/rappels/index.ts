@@ -37,7 +37,7 @@ async function send(subs: Sub[], payload: Record<string, unknown>) {
       ok++;
     } catch (e) {
       const code = (e as { statusCode?: number }).statusCode;
-      if (code === 404 || code === 410) await sb.from("push_abonnements").delete().eq("endpoint", s.endpoint);
+      if (code === 404 || code === 410) await sb.from("chat_push_abonnements").delete().eq("endpoint", s.endpoint);
       else console.warn("push", code, (e as Error).message);
     }
   }
@@ -55,7 +55,7 @@ Deno.serve(async (req) => {
     const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
     const { data: u } = await sb.auth.getUser(token);
     if (!u?.user) return json({ error: "non autorisé" }, 401);
-    const { data: subs } = await sb.from("push_abonnements").select("*").eq("user_id", u.user.id);
+    const { data: subs } = await sb.from("chat_push_abonnements").select("*").eq("user_id", u.user.id);
     const n = await send(subs ?? [], { title: "Mes chats", body: "Les notifications fonctionnent sur cet appareil 🐾", tag: "test", url: "./" });
     return json({ envoyees: n, appareils: subs?.length ?? 0 });
   }
@@ -70,13 +70,13 @@ Deno.serve(async (req) => {
     const { data: membres } = await sb.from("foyer_membres").select("user_id").eq("foyer_id", f.id);
     const ids = (membres ?? []).map((m) => m.user_id);
     if (!ids.length) continue;
-    const { data: subs } = await sb.from("push_abonnements").select("*").in("user_id", ids);
+    const { data: subs } = await sb.from("chat_push_abonnements").select("*").in("user_id", ids);
     if (!subs?.length) continue;
     const { data: chats } = await sb.from("chats").select("id, nom").eq("foyer_id", f.id);
     const nomChat = Object.fromEntries((chats ?? []).map((c) => [c.id, c.nom]));
 
     // Traitements dus (aujourd'hui ou en retard), rappel une fois par jour jusqu'à ce qu'ils soient faits
-    const { data: tr } = await sb.from("traitements").select("*").eq("foyer_id", f.id).eq("actif", true)
+    const { data: tr } = await sb.from("chat_traitements").select("*").eq("foyer_id", f.id).eq("actif", true)
       .not("prochaine_date", "is", null).lte("prochaine_date", addDays(now.date, 1));
     // Soins : le jour J puis chaque jour tant que non fait. RDV véto : la veille et le jour même seulement.
     const dus = (tr ?? []).filter((t) => (!t.derniere_notif || t.derniere_notif < now.date) &&
@@ -89,7 +89,7 @@ Deno.serve(async (req) => {
           body: [t.nom || MOTIFS[t.motif] || "Rendez-vous", t.lieu, t.notes].filter(Boolean).join(" — "),
           tag: `rdv-${t.id}`, url: `./#chat/${t.chat_id}`,
         });
-        await sb.from("traitements").update({ derniere_notif: now.date }).eq("id", t.id);
+        await sb.from("chat_traitements").update({ derniere_notif: now.date }).eq("id", t.id);
         continue;
       }
       const retard = daysBetween(t.prochaine_date, now.date);
@@ -99,13 +99,13 @@ Deno.serve(async (req) => {
         body: `${t.nom}${t.dose ? " (" + t.dose + ")" : ""} — ${quand}`,
         tag: `tr-${t.id}`, url: `./#traitement/${t.id}`,
       });
-      await sb.from("traitements").update({ derniere_notif: now.date }).eq("id", t.id);
+      await sb.from("chat_traitements").update({ derniere_notif: now.date }).eq("id", t.id);
     }
 
     // Stocks : alerte quand il reste moins que le seuil, répétée tous les 3 jours
     // Produits consommés par jour, ou à chaque tâche d'entretien liée (ex. filtres de fontaine)
-    const { data: pr } = await sb.from("produits").select("*").eq("foyer_id", f.id).eq("actif", true);
-    const { data: liees } = await sb.from("traitements").select("produit_id, jour_mois, frequence_jours, prochaine_date")
+    const { data: pr } = await sb.from("chat_produits").select("*").eq("foyer_id", f.id).eq("actif", true);
+    const { data: liees } = await sb.from("chat_traitements").select("produit_id, jour_mois, frequence_jours, prochaine_date")
       .eq("foyer_id", f.id).eq("actif", true).not("produit_id", "is", null).not("prochaine_date", "is", null);
     for (const p of pr ?? []) {
       let reste: number, jours: number;
@@ -125,7 +125,7 @@ Deno.serve(async (req) => {
         body: jours <= 0 ? "Stock estimé épuisé — pense à racheter." : `Il reste environ ${fmtQ(reste, p.unite)}, soit ${jours} jour${jours > 1 ? "s" : ""}.`,
         tag: `st-${p.id}`, url: "./#stocks",
       });
-      await sb.from("produits").update({ derniere_notif: now.date }).eq("id", p.id);
+      await sb.from("chat_produits").update({ derniere_notif: now.date }).eq("id", p.id);
     }
     bilan.push({ foyer: f.id, traitements: dus.length });
   }
