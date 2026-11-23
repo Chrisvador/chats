@@ -174,13 +174,13 @@ function tampon(c, i) {
     <g transform="translate(27 17) scale(.46)">${PAW}</g>
     <text x="50" y="66" text-anchor="middle" font-size="7" font-weight="700" letter-spacing=".8" fill="currentColor">${esc(c.date_arrivee ? fmtDate(c.date_arrivee).toUpperCase() : 'VALIDÉ')}</text></g></svg>`;
 }
-const numPass = c => c.id.replace(/-/g, '').slice(0, 9).toUpperCase();
+const numPass = c => (c.puce || '').replace(/\D/g, '') || c.id.replace(/-/g, '').slice(0, 9).toUpperCase();   // numéro de puce, sinon identifiant interne
 function passInner(c, i) {
   const p = mainPhoto(c), u = p && (url(thumb(p.chemin)) || url(p.chemin)), w = poids(c.id), num = numPass(c);
   const nais = c.date_naissance ? (c.naissance_estimee ? 'vers ' : '') + fmtDate(c.date_naissance) : '—';
   const f = (k, v, cls = '') => `<div class="${cls}"><dt>${k}</dt><dd>${esc(v || '—')}</dd></div>`;
   const yymmdd = c.date_naissance ? c.date_naissance.slice(2).replace(/-/g, '') : '<<<<<<';
-  const mrz1 = mrzTxt(`P<CHT${c.nom}<<${c.robe || ''}`, 36), mrz2 = mrzTxt(num, 10) + yymmdd + (c.sexe === 'femelle' ? 'F' : c.sexe === 'male' ? 'M' : '<') + mrzTxt(foyer.nom, 19);
+  const mrz1 = mrzTxt(`P<CHT${c.nom}<<${c.robe || ''}`, 36), mrz2 = mrzTxt(num, 15) + yymmdd + (c.sexe === 'femelle' ? 'F' : c.sexe === 'male' ? 'M' : '<') + mrzTxt(foyer.nom, 14);
   return `<div class="pass-top"><span class="pt">Passeport félin</span><span class="pn">N° ${num}</span></div>
       <div class="pass-body">
         <div class="pass-l"><div class="pass-photo">${u ? `<img src="${esc(u)}" alt="" data-cad='${esc(JSON.stringify(cadOf(c, p)))}'>` : ICON_CAT}</div>${tampon(c, i)}</div>
@@ -310,7 +310,7 @@ async function openBook(id) {
   }
   const b = $('book');
   b.innerHTML = `<div class="bk-bar"><button class="iconbtn bk-x" id="bkX" aria-label="Fermer">${I_CLOSE}</button><span class="bk-t">${esc(c.nom)}</span>
-      <button class="btn sm" id="bkFiche">Fiche complète</button></div>
+      <button class="btn sm" id="bkPdf">PDF véto</button><button class="btn sm" id="bkFiche">Fiche complète</button></div>
     <div class="bk-stage" id="bkS"><div class="bk" id="bk">${leaves.map(([f, r], k) => `<div class="leaf" data-k="${k}"><div class="face front">${f}</div><div class="face back">${r}</div></div>`).join('')}</div></div>
     <div class="bk-nav"><button class="btn sm" id="bkP" aria-label="Page précédente">‹</button><span id="bkN"></span><button class="btn sm" id="bkNx" aria-label="Page suivante">›</button></div>`;
   b.hidden = false; document.body.style.overflow = 'hidden';
@@ -319,6 +319,7 @@ async function openBook(id) {
   layoutBook(); cadrer(b);
   $('bkX').onclick = closeBook;
   $('bkFiche').onclick = () => { closeBook(); openChat(id); };
+  $('bkPdf').onclick = () => { closeBook(); openChat(id); fichePdf(c, $('pdfBtn')); };
   $('bkP').onclick = () => turn(-1); $('bkNx').onclick = () => turn(1);
   // gestes : glisser à gauche / droite, ou toucher le bord droit / gauche
   const st = $('bkS'); let x0 = null, y0 = null;
@@ -354,6 +355,158 @@ function turn(d) {
 window.addEventListener('resize', () => { if (BOOK.id && BOOK.mode !== (etroit() ? 'solo' : 'spread') && $('viewer').hidden) openBook(BOOK.id); });
 function closeBook() { $('book').hidden = true; $('book').innerHTML = ''; BOOK.id = null; document.body.style.overflow = ''; }
 document.addEventListener('keydown', e => { if ($('book').hidden || !$('viewer').hidden) return; if (e.key === 'ArrowRight') turn(1); else if (e.key === 'ArrowLeft') turn(-1); else if (e.key === 'Escape') closeBook(); });
+
+/* ---------- fiche PDF pour le vétérinaire ---------- */
+const loadScript = src => new Promise((ok, ko) => {
+  const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => ko(new Error('Chargement impossible (' + src + ')')); document.head.appendChild(s);
+});
+async function libPdf() {
+  if (!window.jspdf) await loadScript('lib/jspdf.umd.min.js');
+  if (!window.jspdf.jsPDF.API.autoTable) await loadScript('lib/jspdf.plugin.autotable.min.js');
+  return window.jspdf.jsPDF;
+}
+async function photoPdf(c) {      // photo principale recadrée comme sur le passeport (3:4)
+  const p = mainPhoto(c); if (!p) return null;
+  try {
+    await signAll([p.chemin]);
+    const bmp = await createImageBitmap(await (await fetch(url(p.chemin) || url(thumb(p.chemin)))).blob());
+    const W = 450, H = 600, cad = { ...cadOf(c, p) }, s = Math.max(W / bmp.width, H / bmp.height) * cad.z, dw = bmp.width * s, dh = bmp.height * s, ay = ayOf(cad, AY_ID);
+    clampCad(cad, { W, H, dw, dh }, ay);
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    cv.getContext('2d').drawImage(bmp, W / 2 - cad.cx * dw, ay * H - cad.cy * dh, dw, dh);
+    return cv.toDataURL('image/jpeg', .85);
+  } catch (e) { console.warn('photo PDF', e); return null; }
+}
+async function fichePdf(c, btn) {
+  const lbl = btn && btn.textContent; if (btn) { btn.disabled = true; btn.textContent = 'Préparation du PDF…'; }
+  try {
+    const jsPDF = await libPdf(), img = await photoPdf(c);
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const INK = [58, 44, 29], LAB = [139, 107, 69], ACC = [154, 59, 44], SAND = [234, 223, 200], LINE = [214, 200, 174], L = 15, R = 195, PW = 210, PH = 297;
+    const s = ster(c.sexe), w = pesees(c.id), last = w[w.length - 1];
+    const prises = PR.filter(x => x.chat_id === c.id).map(x => ({ ...x, t: TR.find(t => t.id === x.traitement_id) })).filter(x => x.t).sort((a, b) => b.date.localeCompare(a.date));
+    const estVaccin = t => t.type === 'vaccin' || (isRdv(t) && t.motif === 'vaccin');
+    let y;
+
+    // En-tête
+    doc.setFillColor(...SAND); doc.rect(0, 0, PW, 30, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(...LAB);
+    doc.text('FICHE DE SANTÉ — À L’ATTENTION DU VÉTÉRINAIRE', L, 10, { charSpace: .25 });
+    doc.setFont('times', 'bold'); doc.setFontSize(26); doc.setTextColor(...INK); doc.text(c.nom, L, 22);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...LAB);
+    doc.text(`Établie le ${fmtDate(today())}`, R, 10, { align: 'right' });
+    doc.text(`Foyer : ${foyer.nom}`, R, 15, { align: 'right' });
+    const props = membres.map(m => m.prenom).filter(Boolean).join(', ');
+    if (props) doc.text(`Propriétaires : ${props}`, R, 20, { align: 'right' });
+
+    // Identité (deux colonnes) + photo
+    const sec = (titre, besoin = 30) => {
+      if (y + besoin > PH - 18) { doc.addPage(); y = 18; }
+      doc.setFont('times', 'bold'); doc.setFontSize(13); doc.setTextColor(...ACC); doc.text(titre, L, y);
+      doc.setDrawColor(...LINE); doc.setLineWidth(.3); doc.line(L, y + 1.8, R, y + 1.8); y += 7;
+    };
+    y = 40; sec('Identité');
+    const photoW = img ? 36 : 0, colsR = img ? R - photoW - 8 : R, colW = (colsR - L) / 2;
+    if (img) { doc.addImage(img, 'JPEG', R - photoW, y - 2, photoW, photoW * 4 / 3); doc.setDrawColor(...LINE); doc.rect(R - photoW, y - 2, photoW, photoW * 4 / 3); }
+    const nais = c.date_naissance ? `${c.naissance_estimee ? 'vers le ' : ''}${fmtDate(c.date_naissance)}${age(c.date_naissance) ? ' (' + age(c.date_naissance) + ')' : ''}` : '—';
+    const ident = [
+      ['Espèce', 'Chat'], ['Sexe', c.sexe ? `${SEXES[c.sexe]}${c.sterilise ? ', ' + s.adj.toLowerCase() : ', non ' + s.adj.toLowerCase()}` : '—'],
+      ['Né(e) le', nais], [s.acte, c.sterilise ? (c.date_sterilisation ? fmtDate(c.date_sterilisation) : 'Oui') : 'Non'],
+      ['Race', c.race || '—'], ['Robe', c.robe || '—'],
+      ['N° de puce', c.puce || '—'], ['Tatouage', c.tatouage], ['Yeux', c.yeux],
+      ['Mode de vie', VIES[c.mode_vie] || '—'], ['Poids actuel', last ? `${fmtNum(last.poids_kg, 2)} kg (${fmtDate(last.date)})` : '—'],
+      ['Provenance', c.provenance], ['Arrivé(e) le', c.date_arrivee && fmtDate(c.date_arrivee)],
+      ['Vétérinaire habituel', c.veterinaire], ['Assurance', c.assurance],
+    ].filter(x => x[1]);
+    const y0 = y; let yy = [y, y];
+    ident.forEach((kv, k) => {
+      const col = k % 2, x = L + col * colW; let yc = yy[col];
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(...LAB); doc.text(kv[0].toUpperCase(), x, yc, { charSpace: .2 });
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(...INK);
+      const lines = doc.splitTextToSize(String(kv[1]), colW - 4); doc.text(lines, x, yc + 4.3);
+      yy[col] = yc + 4.3 + lines.length * 4.3 + 2.6;
+      if (col === 1) yy = [Math.max(...yy), Math.max(...yy)];
+    });
+    y = Math.max(...yy, img ? y0 - 2 + photoW * 4 / 3 + 4 : 0) + 2;
+
+    // Points d'attention
+    const attention = [['Santé, antécédents, allergies', c.sante], ['Alimentation', c.alimentation], ['Caractère', c.caractere]].filter(x => x[1]);
+    if (attention.length) {
+      sec('Points d’attention', 22);
+      attention.forEach(([k, v]) => {
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+        const lines = doc.splitTextToSize(v, R - L - 8), h = lines.length * 4.4 + 9;
+        if (y + h > PH - 18) { doc.addPage(); y = 18; }
+        doc.setFillColor(...(k.startsWith('Santé') ? [250, 236, 230] : [248, 243, 234])); doc.roundedRect(L, y - 3.5, R - L, h, 1.5, 1.5, 'F');
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(...LAB); doc.text(k.toUpperCase(), L + 4, y + .5, { charSpace: .2 });
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...INK); doc.text(lines, L + 4, y + 5);
+        y += h + 2.5;
+      });
+    }
+
+    // Tableaux
+    const table = (titre, head, body, widths) => {
+      if (!body.length) return;
+      sec(titre, 24);
+      doc.autoTable({
+        startY: y, head: [head], body, margin: { left: L, right: PW - R, top: 18, bottom: 16 },
+        styles: { font: 'helvetica', fontSize: 8.5, textColor: INK, cellPadding: 1.7, lineColor: LINE, lineWidth: .1, overflow: 'linebreak', valign: 'top' },
+        headStyles: { fillColor: SAND, textColor: INK, fontStyle: 'bold', fontSize: 8 },
+        alternateRowStyles: { fillColor: [251, 248, 242] },
+        columnStyles: Object.fromEntries(widths.map((wd, k) => [k, wd ? { cellWidth: wd } : {}])),
+      });
+      y = doc.lastAutoTable.finalY + 9;
+    };
+    const avenir = trActifs().filter(t => t.chat_id === c.id).sort((a, b) => (a.prochaine_date || '9999').localeCompare(b.prochaine_date || '9999'));
+    table('Traitements en cours et prochaines échéances', ['Prochaine date', 'Traitement', 'Type', 'Dose', 'Fréquence'],
+      avenir.map(t => [t.prochaine_date ? fmtDate(t.prochaine_date) + (isRdv(t) && t.heure ? ' ' + fmtHeure(t.heure) : '') : '—', t.nom + (isRdv(t) && t.lieu ? ' — ' + t.lieu : ''), TYPES_ALL[t.type] || t.type, t.dose || '', isRdv(t) ? 'Rendez-vous' : freqTxt(t)]),
+      [28, 0, 30, 25, 32]);
+    table('Vaccinations', ['Date', 'Vaccin', 'Détails (lots, validité)', 'Vétérinaire'],
+      prises.filter(x => estVaccin(x.t)).map(x => [fmtDate(x.date), x.t.nom, x.notes || '', x.t.lieu || '']), [24, 45, 0, 50]);
+    table('Antiparasitaires et vermifuges', ['Date', 'Produit', 'Remarque'],
+      prises.filter(x => ['vermifuge', 'antiparasitaire'].includes(x.t.type)).map(x => [fmtDate(x.date), x.t.nom, x.notes || '']), [24, 60, 0]);
+    table('Consultations, examens et soins', ['Date', 'Motif', 'Lieu', 'Compte rendu'],
+      prises.filter(x => !estVaccin(x.t) && !['vermifuge', 'antiparasitaire', 'entretien'].includes(x.t.type))
+        .map(x => [fmtDate(x.date), x.t.nom, x.t.lieu || '', x.notes || '']), [24, 40, 38, 0]);
+
+    // Poids : courbe + relevés
+    if (w.length) {
+      sec('Évolution du poids', w.length > 1 ? 62 : 20);
+      if (w.length > 1) {
+        const gx = L + 12, gw = R - gx - 2, gy = y, gh = 38, vs = w.map(p => +p.poids_kg), lo = Math.floor((Math.min(...vs) - .2) * 2) / 2, hi = Math.ceil((Math.max(...vs) + .2) * 2) / 2;
+        const t0 = Date.parse(w[0].date), t1 = Math.max(t0 + 864e5, Date.parse(w[w.length - 1].date));
+        const X = d => gx + (Date.parse(d) - t0) / (t1 - t0) * gw, Y = v => gy + gh - (v - lo) / (hi - lo) * gh;
+        doc.setDrawColor(...LINE); doc.setLineWidth(.15); doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...LAB);
+        for (let v = lo; v <= hi + 1e-9; v += (hi - lo) / 4) { doc.line(gx, Y(v), gx + gw, Y(v)); doc.text(fmtNum(v, 2) + ' kg', gx - 2, Y(v) + 1, { align: 'right' }); }
+        doc.text(fmtDate(w[0].date), gx, gy + gh + 4.5); doc.text(fmtDate(w[w.length - 1].date), gx + gw, gy + gh + 4.5, { align: 'right' });
+        doc.setDrawColor(...ACC); doc.setLineWidth(.6);
+        for (let k = 1; k < w.length; k++) doc.line(X(w[k - 1].date), Y(vs[k - 1]), X(w[k].date), Y(vs[k]));
+        doc.setFillColor(...ACC); w.forEach((p, k) => doc.circle(X(p.date), Y(vs[k]), .7, 'F'));
+        y = gy + gh + 11;
+      }
+      table('Relevés de poids', ['Date', 'Poids'], w.slice().reverse().slice(0, 15).map(p => [fmtDate(p.date), fmtNum(p.poids_kg, 3) + ' kg']), [40, 30]);
+    }
+
+    // Pied de page
+    const n = doc.getNumberOfPages();
+    for (let k = 1; k <= n; k++) {
+      doc.setPage(k); doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...LAB);
+      doc.setDrawColor(...LINE); doc.setLineWidth(.2); doc.line(L, PH - 12, R, PH - 12);
+      doc.text(`${c.nom}${c.puce ? ' · puce ' + c.puce : ''} · fiche établie le ${fmtDate(today())} depuis l’app Mes chats`, L, PH - 8);
+      doc.text(`${k} / ${n}`, R, PH - 8, { align: 'right' });
+    }
+
+    const name = `Fiche santé ${c.nom} ${today()}.pdf`, blob = doc.output('blob');
+    const file = new File([blob], name, { type: 'application/pdf' }), href = URL.createObjectURL(blob);
+    const back = () => openChat(c.id), peutPartager = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+    openSheet('Fiche PDF prête', `<div class="box"><h3>${esc(name)}</h3><p>${plur(n, 'page')} · identité, points d’attention, traitements, vaccinations, antiparasitaires, consultations et poids.</p>
+      <div class="foot" style="justify-content:flex-start">${peutPartager ? '<button class="btn pri" id="pdfShare">Envoyer…</button>' : ''}
+      <a class="btn${peutPartager ? '' : ' pri'}" id="pdfOpen" href="${href}" target="_blank" rel="noopener">Ouvrir</a>
+      <a class="btn" href="${href}" download="${esc(name)}">Télécharger</a></div></div>`, { back });
+    if ($('pdfShare')) $('pdfShare').onclick = async () => { try { await navigator.share({ files: [file], title: `Fiche santé de ${c.nom}` }); } catch (e) { if (e.name !== 'AbortError') fail(e); } };
+  } catch (e) { fail(e); }
+  finally { if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = lbl; } }
+}
 
 /* ---------- cadrage de la photo du passeport ---------- */
 // Cadrage v2 : (cx, cy) = position de la tête dans l'image ; chaque cadre place la tête à sa hauteur « ay »
@@ -512,7 +665,7 @@ function renderChat(keepScroll) {
   const notes = [['Santé', c.sante], ['Alimentation', c.alimentation], ['Caractère', c.caractere], ['Notes', c.notes]].filter(x => x[1]);
   openSheet(c.nom, `
     <div class="hero">${u ? `<img src="${esc(u)}" alt="${esc(c.nom)}" data-view="${p.id}">` : ICON_CAT}</div>
-    ${u ? '<div style="display:flex;justify-content:flex-end;margin-top:8px"><button class="btn sm" id="cadBtn">Cadrer la photo du passeport</button></div>' : ''}
+    <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:8px">${u ? '<button class="btn sm" id="cadBtn">Cadrer la photo du passeport</button>' : ''}<button class="btn sm" id="pdfBtn">Fiche PDF pour le vétérinaire</button></div>
     <div class="facts">
       ${fact('Âge', [age(c.date_naissance), c.date_naissance && `${c.naissance_estimee ? 'vers ' : 'né' + (c.sexe === 'femelle' ? 'e' : '') + ' le '}${fmtDate(c.date_naissance)}`].filter(Boolean).join(' · '))}
       ${fact('Poids', w && `${fmtNum(w.poids_kg, 2)} kg (${fmtDate(w.date)})`)}
@@ -537,6 +690,7 @@ function renderChat(keepScroll) {
   const pn = $('sheet').querySelector('.panel'); if (sc) pn.scrollTop = sc;
   $('editChat').onclick = () => chatForm(c);
   if ($('cadBtn')) $('cadBtn').onclick = () => cadreForm(c);
+  $('pdfBtn').onclick = () => fichePdf(c, $('pdfBtn'));
   $('addTr').onclick = () => ajoutSoin(c.id, backToChat(c.id));
   pn.querySelectorAll('details.fold').forEach(d => d.ontoggle = () => { folds[d.dataset.k] = d.open; });
   pn.querySelectorAll('[data-more]').forEach(b => b.onclick = () => { b.closest('.fold-b').classList.add('all'); b.remove(); });
@@ -586,7 +740,7 @@ function chatForm(c) {
     <div class="row2"><label class="field"><span>Race</span><input id="c_race" value="${esc(c.race)}" placeholder="Européen…"></label>
       <label class="field"><span>Robe</span><input id="c_robe" value="${esc(c.robe)}" placeholder="Tigré roux…"></label></div>
     <div class="row2"><label class="field"><span>Yeux</span><input id="c_yeux" value="${esc(c.yeux)}"></label>
-      <label class="field"><span>Poids actuel (kg)</span><input id="c_poids" type="number" step="0.01" min="0.1" max="25" inputmode="decimal" placeholder="${esc(poids(c.id)?.poids_kg ?? '')}"><small>Ajoute une pesée datée d'aujourd'hui</small></label></div>
+      <label class="field"><span>Poids actuel (kg)</span><input id="c_poids" type="number" step="0.001" min="0.1" max="25" inputmode="decimal" placeholder="${esc(poids(c.id)?.poids_kg ?? '')}"><small>Ajoute une pesée datée d'aujourd'hui</small></label></div>
     <div class="row2"><label class="check"><input type="checkbox" id="c_ster"${c.sterilise ? ' checked' : ''}><span id="c_sterL">${ster(c.sexe).adj}</span></label>
       <label class="field"><span id="c_dsterL">Date de ${ster(c.sexe).acte.toLowerCase()}</span><input type="date" id="c_dster" value="${esc(c.date_sterilisation)}"></label></div>
     <div class="row2"><label class="field"><span>N° de puce</span><input id="c_puce" inputmode="numeric" value="${esc(c.puce)}"></label>
@@ -637,7 +791,7 @@ async function delChat(c) {
 function peseeForm(chatId) {
   openSheet('Pesée · ' + chatNom(chatId), `<form class="f" id="fw">
     <div class="row2"><label class="field"><span>Date</span><input type="date" id="w_d" value="${today()}" required></label>
-    <label class="field"><span>Poids (kg)</span><input id="w_p" type="number" step="0.01" min="0.1" max="25" inputmode="decimal" required></label></div>
+    <label class="field"><span>Poids (kg)</span><input id="w_p" type="number" step="0.001" min="0.1" max="25" inputmode="decimal" required></label></div>
     <p class="err" id="w_err"></p><div class="foot"><button class="btn pri" type="submit">Enregistrer</button></div></form>`, { back: backToChat(chatId) });
   $('fw').onsubmit = async e => {
     e.preventDefault();
@@ -750,7 +904,7 @@ function faitForm(t, back) {
   openSheet(t.chat_id ? `${chatNom(t.chat_id)} · ${t.nom}` : t.nom, `<form class="f" id="fp">
     <label class="field"><span>${rdv ? 'Date du rendez-vous' : 'Fait le'}</span><input type="date" id="p_d" value="${rdv && t.prochaine_date && t.prochaine_date <= today() ? t.prochaine_date : today()}" max="${today()}" required></label>
     ${rdv ? `<label class="field"><span>Compte rendu</span><textarea id="p_n" placeholder="Ce qu'a dit le vétérinaire, traitement prescrit, prochain contrôle…"></textarea></label>
-    <div class="row2"><label class="field"><span>Poids mesuré (kg)</span><input id="p_w" type="number" step="0.01" min="0.1" max="25" inputmode="decimal" placeholder="Facultatif"></label>
+    <div class="row2"><label class="field"><span>Poids mesuré (kg)</span><input id="p_w" type="number" step="0.001" min="0.1" max="25" inputmode="decimal" placeholder="Facultatif"></label>
       <label class="field"><span>Coût (€)</span><input id="p_eur" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Facultatif"></label></div>
     ${t.motif === 'puce' ? `<label class="field"><span>N° de puce</span><input id="p_puce" inputmode="numeric" value="${esc(chat && chat.puce)}"><small>Enregistré dans la fiche de ${esc(chat ? chat.nom : 'ce chat')}.</small></label>` : ''}
     ${t.motif === 'sterilisation' ? `<label class="check"><input type="checkbox" id="p_ster" checked>Marquer ${esc(chat ? chat.nom : 'ce chat')} comme ${esc(ster(chat && chat.sexe).adj.toLowerCase())} dans sa fiche</label>` : ''}`
