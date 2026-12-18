@@ -1212,7 +1212,7 @@ async function enter() {
   const { data, error } = await sb.from('foyers').select('*').limit(1);
   if (error) { if (foyer) return showApp(); toast('Pas de réseau'); return; }
   if (!data.length) { $('auth').hidden = true; $('app').hidden = true; $('nav').hidden = true; $('onb').hidden = false; return; }
-  foyer = data[0]; showApp(); await load(); route();
+  foyer = data[0]; showApp(); await load(); route(); tempsReel();
   currentSub().then(s => s && saveSub(s)).catch(() => {});
 }
 function showApp() { $('auth').hidden = true; $('onb').hidden = true; $('app').hidden = false; $('nav').hidden = false; setView(view); }
@@ -1261,6 +1261,20 @@ function start(session) {
   const c = lsg(CACHE, null);
   if (c && c.uid === me.id && c.foyer) { ({ foyer, membres = [], C = [], W = [], PH = [], TR = [], PR = [], PD = [], MV = [] } = c); showApp(); }
   enter();
+}
+/* ---------- temps réel : les changements faits dans les autres apps du foyer (organiseur, cave, recettes, chats) arrivent tout de suite ---------- */
+let rtCh = null, rtT = null;
+function tempsReel() {
+  if (rtCh || !foyer) return;
+  rtCh = sb.channel('chats-' + foyer.id);
+  ['chats', 'chat_photos', 'chat_pesees', 'chat_produits', 'chat_traitements', 'chat_prises', 'chat_mouvements'].forEach(t => rtCh.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => { clearTimeout(rtT); rtT = setTimeout(rtMaj, 400); }));
+  rtCh.subscribe();
+}
+function rtMaj() {
+  if (document.hidden || !me || !foyer) return;
+  const a = document.activeElement;   // pas pendant une saisie : on réessaie un peu plus tard
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox' && a.type !== 'file') { rtT = setTimeout(rtMaj, 1500); return; }
+  load();
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && me && foyer) load(); });
 sb.auth.onAuthStateChange((ev, session) => {
